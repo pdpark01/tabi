@@ -1,4 +1,4 @@
-const C='tabi-017BFAF4D0';
+const C='tabi-55DD8C71C8';
 const FILES=['./','index.html','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'}))))));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('tabi-')&&k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
