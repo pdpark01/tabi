@@ -1,4 +1,4 @@
-const C='tabi-448364B90C';
+const C='tabi-889D3C6FB9';
 const FILES=['./','index.html','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'}))))));
 self.addEventListener('message',e=>{if(e.data==='skip')self.skipWaiting()});

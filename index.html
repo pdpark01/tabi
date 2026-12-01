@@ -26,7 +26,7 @@ button{font:600 16px/1.3 var(--kr);color:inherit;background:none;border:1px soli
 button:hover{border-color:var(--ink)}
 :focus-visible{outline:3px solid var(--line);outline-offset:2px}
 .pri{background:var(--line);color:var(--online);border-color:var(--line)}
-nav{display:grid;grid-template-columns:repeat(6,1fr);margin-block:14px 22px;border-bottom:6px solid var(--line)}
+nav{display:grid;grid-template-columns:repeat(7,1fr);margin-block:14px 22px;border-bottom:6px solid var(--line)}
 nav button{border:0;padding:10px 2px;color:var(--sub)}nav [aria-current]{background:var(--line);color:var(--online)}
 main,.col{display:flex;flex-direction:column;gap:16px}
 .sub{color:var(--sub);font-size:15px}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -1065,10 +1065,11 @@ async function connect(){
   const r=db.doc('data/users/'+id+'/progress');
   const s=await r.get(); exists=s.exists; if(exists)merge(s.data().cards);
   ref=r;note('기록 동기화됨'); if(Object.keys(prog).length)save();
-  if(tab==='today'&&!session)render();
+  if((tab==='today'||tab==='day')&&!session)render();
  }catch(e){note('이 기기에만 기록돼요')}
 }
-function grade(id,ok){const box=ok?Math.min((prog[id]?.[0]??0)+1,5):0;prog[id]=[box,day()+GAP[box],Date.now()];save()}
+function grade(id,ok){if(ok&&prog[id]?.[1]>day())return; // 복습일 전에 미리 맞힌 것은 간격을 늘리지 않는다
+ const box=ok?Math.min((prog[id]?.[0]??0)+1,5):0;prog[id]=[box,day()+GAP[box],Date.now()];save()}
 
 // ---- 소리 ----
 let voices=[],tts=null;
@@ -2052,10 +2053,10 @@ const due=()=>CARDS.filter(c=>prog[c.id]&&prog[c.id][1]<=day());
 function fresh(n,type){ // 종류별로 번갈아 새 카드를 꺼낸다
  const q=['phrase','kanji','word','pattern'].filter(t=>!type||t===type).map(t=>CARDS.filter(c=>c.t===t&&!prog[c.id]));
  const o=[];while(o.length<n&&q.some(x=>x.length))q.forEach(x=>{if(x.length&&o.length<n)o.push(x.shift())});return o}
-let tab='today',session=null,kIdx=0,pIdx=0,nIdx=0;
+let tab='day',session=null,kIdx=0,pIdx=0,nIdx=0;
 function start(type){
  let a=due().filter(c=>!type||c.t===type);
- a=shuffle(a).slice(0,20);a=a.concat(fresh(20-a.length>10?10:20-a.length,type));
+ a=shuffle(a).slice(0,20);if(type)a=a.concat(fresh(20-a.length>10?10:20-a.length,type));
  if(type&&!a.length)a=shuffle(CARDS.filter(c=>c.t===type)).slice(0,10);
  session={q:a,open:false,done:0,right:0,pick:Math.random()};tab='today';render()}
 
@@ -2064,18 +2065,42 @@ const item=(jp,k,kr)=>`<li><div><div class="jp">${jp}</div><div class="hg">${han
 const exam=s=>s.split(',').map(e=>item(...e.split(':'))).join('');
 const groups=d=>[...new Set(d.map(r=>r[0]))];
 
+// ---- Day 학습: 목록 순서대로 하루치를 고정한다. 마친 기록은 prog에 d{날}{종류}로 남는다 ----
+// 한자가 Day 26에서 끝나므로 표현은 그 뒤로 늘려서 하루 양을 맞춘다. 이 숫자를 바꾸면 날짜별 내용이 밀린다
+const SEC=[['k','한자',KANJI,d=>[(d-1)*10,d*10]],['w','단어',WORDS,d=>[(d-1)*10,d*10]],['p','표현',PHRASES,d=>d<27?[(d-1)*5,d*5]:[130+(d-27)*11,130+(d-26)*11]]];
+const dCards=(d,s)=>{const [a,b]=s[3](d);return CARDS.filter(c=>c.id[0]===s[0]&&c.i>=a&&c.i<b)};
+const dSecs=d=>SEC.filter(s=>dCards(d,s).length);
+let DAYS=1;while(dSecs(DAYS+1).length)DAYS++;
+console.assert(new Set(Array.from({length:DAYS},(_,i)=>SEC.flatMap(s=>dCards(i+1,s))).flat()).size===KANJI.length+WORDS.length+PHRASES.length,'Day 배정');
+const dDone=d=>dSecs(d).every(s=>prog['d'+d+s[0]]);
+let dIdx=0; // 0이면 오늘 할 Day를 자동으로 고른다
+function dNow(){
+ let d=1;while(d<DAYS&&dDone(d))d++;
+ const began=dSecs(d).some(s=>prog['d'+d+s[0]]);
+ return d>1&&!began&&dSecs(d-1).some(s=>prog['d'+(d-1)+s[0]]?.[1]===day())?d-1:d}
+function dStart(k){const d=dIdx||dNow(),s=SEC.find(x=>x[0]===k);dIdx=d;session={q:shuffle(dCards(d,s)),open:false,done:0,right:0,pick:Math.random(),day:d,sec:k}}
+function vDay(){
+ if(session?.day)return vCard();
+ const d=dIdx||dNow(),done=dDone(d),n=Array.from({length:DAYS},(_,i)=>i+1).filter(dDone).length;
+ const row={k:c=>{const k=KANJI[c.i];return `<details><summary><span class="jp">${k[0]}</span> ${k[1]} <span class="sub">${hangul(k[3]||k[4])}</span></summary><div class="body">${readings(k)}${kex(k[0])}</div></details>`},
+  w:c=>item(...WORDS[c.i].slice(1,4)),p:c=>gitem(...PHRASES[c.i].slice(1,4))};
+ return `<section class="sign"><div class="face" style="min-height:130px"><h2 style="font-size:40px">Day ${d}</h2><p>${dSecs(d).map(s=>`${s[1]} ${dCards(d,s).length}개`).join(' · ')}</p></div>
+ <div class="band"><button data-act="dgo" data-v="${d>1?d-1:DAYS}">◀ Day ${d>1?d-1:DAYS}</button><i></i><button data-act="dgo" data-v="${d<DAYS?d+1:1}">Day ${d<DAYS?d+1:1} ▶</button></div></section>
+ ${done?`<p role="status" style="color:var(--ok)"><b>Day ${d} 학습을 마쳤어요.</b> ${d<DAYS?`다음 날에는 Day ${d+1} 학습이 나와요. 더 하고 싶으면 위의 Day ${d+1} 버튼을 누르세요.`:''}</p>`:'<p class="sub">목록을 먼저 보고 카드로 외워 보세요. 모르는 카드는 알 때까지 다시 나와요.</p>'}
+ ${dSecs(d).map(s=>{const ok=prog['d'+d+s[0]],cs=dCards(d,s);return `<section class="list body" style="padding-top:14px"><h3>${s[1]} ${cs.length}개${ok?' <span class="hg">✓ 마침</span>':''}</h3><button class="${ok?'':'pri'}" data-act="dsec" data-v="${s[0]}">${ok?'다시 외우기':'카드로 외우기'}</button><details><summary>목록 보기</summary>${s[0]==='k'?`<div class="body">${cs.map(row.k).join('')}</div>`:`<ul class="list" style="border-width:1px 0 0">${cs.map(row[s[0]]).join('')}</ul>`}</details></section>`}).join('')}
+ <details><summary>전체 Day 보기 (${n} / ${DAYS} 마침)</summary><div class="body"><div class="grid">${Array.from({length:DAYS},(_,i)=>i+1).map(x=>`<button data-act="dgo" data-v="${x}" class="${x===d?'on':''}" aria-label="Day ${x}${dDone(x)?' 마침':''}" style="font-size:18px">${x}${dDone(x)?'✓':''}</button>`).join('')}</div></div></details>`}
+
 function vToday(){
- if(session)return vCard();
- const d=due().length,n=Object.keys(prog).length,k=KANJI[0];
- return `<h2>${d?`복습할 카드 ${d}장이 있어요`:n?'오늘 복습은 끝났어요':'첫 카드를 시작해 볼까요?'}</h2>
- <p class="sub">지금까지 ${n}장을 봤어요. 전체 ${CARDS.length}장이에요. 맞힌 카드는 1·3·7·14·30일 뒤에 다시 나와요.</p>
- ${fresh(1).length||d?'<button class="pri" data-act="start">오늘 학습 시작</button>':''}
- <section class="sign"><div class="face"><div class="big">${k[0]}</div><h3>${k[1]}</h3>${readings(k)}${kex(k[0])}</div><div class="band"><span></span><i></i><span></span></div></section>
+ if(session&&!session.day)return vCard();
+ const d=due().length,n=CARDS.filter(c=>prog[c.id]).length;
+ return `<h2>${d?`복습할 카드 ${d}장이 있어요`:n?'오늘 복습은 끝났어요':'아직 복습할 카드가 없어요'}</h2>
+ <p class="sub">지금까지 ${n}장을 봤어요. 전체 ${CARDS.length}장이에요. 알았다고 답한 카드는 1·3·7·14·30일 뒤에, 몰랐던 카드는 바로 다시 나와요. 새 카드는 Day에서 배워요.</p>
+ ${d?`<button class="pri" data-act="start">복습 시작${d>20?' (20장씩)':''}</button>`:''}
  <h3>하나만 골라 연습하기</h3>
  <div class="row"><button data-act="start" data-v="kanji">한자</button><button data-act="start" data-v="word">단어</button><button data-act="start" data-v="phrase">여행 표현</button><button data-act="start" data-v="pattern">문장 응용</button></div><h3>소리 확인</h3><p class="sub" id="voice">${voiceText()}</p><div class="row">${say('こんにちは')}</div>`}
 function vCard(){
  const s=session,c=s.q[0];
- if(!c)return `<h2>끝났어요</h2><p>${s.done}번 답했고 ${s.right}번 맞혔어요.</p><button class="pri" data-act="quit">처음으로</button>`;
+ if(!c)return `<h2>끝났어요</h2><p>${s.done}번 답했고 ${s.right}번 맞혔어요.</p>${(()=>{const x=s.day&&dSecs(s.day).find(y=>!prog['d'+s.day+y[0]]);return x?`<button class="pri" data-act="dsec" data-v="${x[0]}">다음: ${x[1]} ${dCards(s.day,x).length}개</button><button data-act="quit">Day ${s.day}로 돌아가기</button>`:`<button class="pri" data-act="quit">${s.day?`Day ${s.day}로 돌아가기`:'처음으로'}</button>`})()}`;
  let label,q,a,jp;
  if(c.t==='kanji'){const k=KANJI[c.i];label='어떻게 읽고 무슨 뜻일까요?';q=`<div class="big">${k[0]}</div>`;a=`<h3>${k[1]}</h3>${readings(k)}${kex(k[0])}`;jp=k[3]?k[2]:k[5].split(':')[0]}
  else if(c.t==='word'){const w=WORDS[c.i];label='어떻게 읽고 무슨 뜻일까요?';q=`<div class="mid">${w[1]}</div>`;a=`<div class="hg">${hangul(w[2])}</div><div class="jp sub">${kana(w[2])}</div><h3>${w[3]}</h3>`;jp=w[1]}
@@ -2323,7 +2348,7 @@ for(const t of ['pointerup','pointercancel'])document.addEventListener(t,e=>{if(
  kCur=null;kInk()});
 document.addEventListener('contextmenu',e=>{if(e.target.closest?.('#pad'))e.preventDefault()});
 
-const TABS=[['today','복습',vToday],['kana','가나',vKana],['kanji','한자',vKanji],['words','단어',vWords],['trip','여행',vTrip],['grammar','문법',vGrammar]];
+const TABS=[['day','Day',vDay],['today','복습',vToday],['kana','가나',vKana],['kanji','한자',vKanji],['words','단어',vWords],['trip','여행',vTrip],['grammar','문법',vGrammar]];
 function render(){
  $('#nav').innerHTML=TABS.map(t=>`<button data-act="tab" data-v="${t[0]}" ${t[0]===tab?'aria-current="page"':''}>${t[1]}</button>`).join('');
  $('#main').innerHTML=TABS.find(t=>t[0]===tab)[2]();
@@ -2334,14 +2359,16 @@ document.addEventListener('click',e=>{
  if(act==='quiz'){const r=b.closest('.box').querySelector('[role=status]');r.textContent=v==='1'?'맞았어요.':'다시 골라 보세요.';r.style.color=v==='1'?'var(--ok)':'var(--no)';return}
  if(act==='start')return start(v);
  if(act.startsWith('kw')&&act!=='kwide')kWrite(act,v);else if(act[0]==='k'&&act!=='kanji')kAct(act,v);
- if(act==='tab'){tab=v;scrollTo(0,0)}
+ if(act==='tab'){if(v==='day'&&!session?.day)dIdx=0;tab=v;scrollTo(0,0)}
  if(act==='kanji'){kIdx=+v;scrollTo(0,0)}
  if(act==='noun')nIdx=+v;
+ if(act==='dgo'){dIdx=+v;scrollTo(0,0)}
+ if(act==='dsec'){dStart(v);scrollTo(0,0)}
  if(act==='open')session.open=true;
  if(act==='quit')session=null;
  if(act==='grade'){const s=session,c=s.q.shift();s.done++;
   // 이번 학습에서 틀린 카드는 다시 맞혀도 내일 나오도록 한 단계만 올라간다
-  grade(c.id,v==='1');if(v==='1')s.right++;else s.q.push(c);s.open=false;s.pick=Math.random()}
+  grade(c.id,v==='1');if(v==='1')s.right++;else s.q.push(c);if(s.day&&!s.q.length){prog['d'+s.day+s.sec]=[1,day(),Date.now()];save()}s.open=false;s.pick=Math.random()}
  const foc=act+'|'+v;render();
  const t=act==='open'?$('[data-act=grade]'):act==='grade'?$('#show'):act==='kpick'?$('#knext'):act==='knext'||act==='kstart'?$('[data-act=kpick],[data-act=kstart]'):[...document.querySelectorAll('[data-act]')].find(x=>x.dataset.act+'|'+x.dataset.v===foc);t?.focus({preventScroll:true});
 });
